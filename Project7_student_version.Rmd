@@ -1,0 +1,418 @@
+---
+title: "HUGEN 2072 Project 7"
+output:
+  html_document:
+    code_folding: show
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(echo = TRUE)
+
+```
+
+# Instructions
+
+Below is a guided tutorial to perform a genome-wide association study (GWAS) of height. Some code has been provided to you and some you will need to write yourself.
+
+Project 7 has three components:
+
+-   **Scripting/coding**: read through this file and complete the pipeline by contributing your code *where indicated*.
+
+-   **Narrative**: knit the completed .Rmd to a code-integrated HTML report of your QC process and decisions.
+
+    -   Your report must answer all the questions and perform all the tasks indicated in the instructions/prompts given for each step.
+
+    -   You must submit a successfully-knitted HTML file and the `.Rmd` in order to earn a passing grade for this project.
+
+    -   Set up your report to flow like an actual document you might show your supervisor to summarize the QC project, emphasizing what was done at each step rather than the code used to do it (e.g., how many samples/SNPs were filtered out at a given step?)
+
+    -   **Submit your .Rmd and HTML to Canvas**
+
+-   **Presentation**: you will make a 10-min (maximum) recording of yourself with Panopto in which you summarize this GWAS. Instructions will given on Canvas.
+
+In each part of this project you will implement one of the main steps of GWAS (some steps completed for you).
+
+**Since the pipeline below is incomplete, some of the R code chunks are set to `eval=FALSE` so that knitting to HTML will succeed. You will need to change them to `eval=TRUE` as you progress so that your knitted document shows the results of running each chunk.**
+
+**However, some chunks are very computationally intensive, produce a file that can be used without re-running the chunk. To make knitting to HTML faster, I have indicated which chunks you can set to `eval=FALSE` after you have produced the required files.**
+
+**It is expected that you will copy this file somewhere to your directory on the CRC cluster so that you can use the RStudio Server, where all the packages you need have been installed already.**
+
+## Part 0 - Setup Workspace and Load Sample Data
+
+First, load the packages we'll be using.
+
+```{r load_packages, message=F, eval=TRUE}
+
+# Load the required packages for the project (Install them if necessary)
+
+library("tidyverse", quietly = TRUE)
+library("SeqArray", quietly = TRUE)
+library("SeqVarTools", quietly = TRUE)
+library("Biobase", quietly = TRUE)
+library("GENESIS", quietly = TRUE)
+library("GGally", quietly = TRUE)
+library("qqman", quietly = TRUE)
+library("GWASTools", quietly = TRUE)
+library("GWASdata", quietly = TRUE)
+library("SNPRelate", quietly = TRUE)
+library("dplyr", quietly = TRUE)
+library("RColorBrewer", quietly = TRUE)
+library("coxme", quietly = TRUE)
+
+# Close any open GDS files before proceeding (think of this as starting off with a 'blank slate')
+
+showfile.gds(closeall = T, verbose = T)
+```
+
+All of the files you will need are located on the cluster in `/ix1/hugen2072_2026s/p7/`.
+
+```         
+p7_sample_info.RData
+p7_variant_info.RData
+p7_pca.RData
+p7_grm.RData
+p7_imputed_data.gds
+```
+
+To start, load in the sample information file and examine it.
+
+```{r part0_sample}
+# path to folder for project
+my_folder <- "/ix1/hugen2072-2026s/p7/"
+
+
+# load the sample info file
+load(paste0(my_folder, "p7_sample_info.RData"), verbose = TRUE)
+
+
+```
+
+## Part 0 - Report
+
+Describe the sample to use in this study. How many individuals are there? What measurements (variables) are there?
+
+When looking at the data there are 2,548 observations or individuals in the study. There are variables for their sample ID, sex, population, and height.
+
+Describe the distribution of the phenotype height. Does it vary by sex or population (pop)?
+
+When looking at the distribution of height in both sex and population, it looks like they both have some affect on the distribution of height. The sex distribution is a more clear split with males being taller on average than females, the population distribution is a bit more spread around and overlap, but they do have some difference in distribution between the different population groups.
+
+Based on your findings, do you think you should include sex or pop as covariates in a GWAS for height?
+
+I think since the distribution between males and females is more pronounces with no overlap in the box part of the boxplot, that sex should be the covariate in the GWAS for height.
+
+```{r part0_report}
+
+# Your code goes here
+#I really like being able to look at the data
+sample_info <- pData(sample.info)
+
+#height by sex or pop
+ggplot() +
+  geom_boxplot(aes(x = sample.info$sex, y = sample.info$height))
+
+ggplot() +
+  geom_boxplot(aes(x = sample.info$pop, y = sample.info$height))
+```
+
+## Part 1 - Imputed genotypes
+
+Imputed genotypes were obtained using the TOPMed Imputation Server (and then downsampled for computational ease). Information about the resulting variants is in `p7_variant_info.RData`. The imputed genotypes themselves have been converted to a Seq GDS file, `p7_imputed_data.gds`.
+
+Load in the SNP information file and explore it. The columns are:
+
+-   snp.id: the variant id used in the GDS
+-   chr: chromosome\
+-   pos: position\
+-   alleles: allele codes (ref, alt)\
+-   af: alt allele frequency\
+-   r2: imputation r-squared\
+-   genotyped: TRUE if genotyped, FALSE if imputed
+
+```{r part1_geno}
+
+# load in SNP information file
+load(paste0(my_folder, "p7_variant_info.RData"), verbose = TRUE)
+
+# Your code goes here
+gds_path <- "/ix1/hugen2072-2026s/p7/p7_imputed_data.gds"
+p7_imputed_data <- seqOpen(gds_path)
+p7_imputed_data
+```
+
+Decide on reasonable filters for these SNPs to be included in a GWAS for this sample. Base this decision on your exploration of the `snp.info` and content from class. You will be guided to think about specific aspects for these filters in the reporting section below.
+
+Create a list of SNPs to use for downstream analyses, implementing your chosen filters. **You will need to put your criteria for SNPs to include inside the `filter` function.** Running the template code as is will not perform any filtering.
+
+```{r part1_snp_filter}
+
+# make list of snp.ids for SNPs passing filters using snp.info 
+snps.keep <- snp.info %>% filter(r2 > 0.5) %>% filter(af > 0.05) %>% pull(snp.id)
+
+```
+
+## Part 1 - Report
+
+How many variants are present in the imputed genotypes GDS file?
+
+There are 647,629 variants in the imputed genotype GDS file.
+
+How many variants are imputed and how many are genotyped?
+
+Within the GDS file, all of the genotypes are imputed (647,629) and none of them are genotyped.
+
+Make a plot showing the distribution of imputation quality (r2). What do you think is a reasonable threshold to set for keeping SNPs based on this?
+
+The distribution of r2 shows a high frequency around 0 and around 1. The frequency then tapers off on both sides as it goes to the middle of the r2 (0.5). I think since there is not a lot going on in the middle and we don't want to be too conservative (0.8) or too liberal (0.3) then 0.5 would be a good threshold since it covers the rise of the r2 as it approaches 1 starting at around 0.6.
+
+Make a plot showing the distribution of allele frequencies. What do you think is a reasonable threshold to set for keeping SNPs based on this?
+
+The alternative allele frequency and minor allele frequency have roughly the same histogram of distribution with a high frequency at 0 with a major jump down and a slow decline as it approaches 1, with a small jump at 1. I think a reasonable threshold for a cutoff is 0.05 so we can cutoff the alleles with 0% alternative, but keep the rest of the data.
+
+How many variants are you going to include in your analyses (those that have high imputation quality and are common enough to include in a GWAS)?
+
+60,243 variants are going to be included in my analyses.
+
+```{r part1_report}
+
+# Your code goes here
+
+#vars
+imp_var_id <- seqGetData(p7_imputed_data, "variant.id")
+length(imp_var_id)
+
+#geno/imputed
+imp_geno <- seqGetData(p7_imputed_data, "annotation/info/IMPUTED")
+length(imp_geno)
+
+#plot r2 dist
+#reasonable threshold?
+r2_geno <- seqGetData(p7_imputed_data, "annotation/info/R2")
+
+hist(r2_geno)
+
+#dist allele freq
+imp_af <- seqGetData(p7_imputed_data, "annotation/info/AF")
+
+hist(imp_af)
+
+imp_maf <- seqGetData(p7_imputed_data, "annotation/info/MAF")
+
+hist(imp_maf)
+
+#snps with af > 0.05 and r2 > 0.5
+length(snps.keep)
+```
+
+## Part 2 - Principle Components of Ancestry
+
+You have been provided with pre-calculated principal components of ancestry in `p7_pca.RData`. This file contains two data objects: `mypcair` the output from pcair and `pca` a data frame with 32 PCAs and sample.id.
+
+Merge this with the sample.info information and create plots of the PCAs (scree plot, parallel coordinates plot, and pairwise scatterplots). **You will need to decide how many PCAs to retain for analysis.**
+
+```{r part2_pca}
+
+# load PCA object
+load(paste0(my_folder, "p7_pca.RData"), verbose = TRUE)
+
+# Your code goes here
+pca_samp_merge <- left_join(pca, sample_info, by = "sample.id")
+
+#PCA plots - use GENESIS
+
+pc.df <- left_join(pca, pData(sample.info), by = "sample.id")
+
+pop.cols <- setNames(brewer.pal(12, "Paired"), c("EUR", "EAS", "AMR", "SAS", "EUR,AFR", "AFR"))
+
+#scree plot
+dat <- data.frame(mypcair=1:10, varprop=mypcair$varprop[1:10])
+
+ggplot(dat, aes(x = factor(mypcair), y = 100*varprop))+
+  geom_point()+
+  theme_bw()+
+  xlab("PC")+
+  ylab("Percent of var accounted for")
+
+#parallel coord plot
+ggparcoord(pc.df, columns = 2:10, groupColumn = "pop", scale = "uniminmax") +
+  scale_color_manual(values = pop.cols) +
+  xlab("PC")+
+  ylab("")
+
+#pairwise scatter
+ggplot(pc.df, aes(PC1, PC2, color=pop)) +
+  geom_point()+
+  scale_color_manual(values=pop.cols)
+
+ggplot(pc.df, aes(PC2, PC3, color=pop)) +
+  geom_point()+
+  scale_color_manual(values=pop.cols)
+
+ggplot(pc.df, aes(PC3, PC4, color=pop)) +
+  geom_point()+
+  scale_color_manual(values=pop.cols)
+
+ggplot(pc.df, aes(PC4, PC5, color=pop)) +
+  geom_point()+
+  scale_color_manual(values=pop.cols)
+```
+
+## Part 2 - Report
+
+How many principal components of ancestry will you include as covariates in the GWAS? Why did you choose this number?
+
+I have chosen to include 4 PCs of ancestry to include as covariates. When looking at the scree plot PCs 1-4 are higher up on the variance accounted for, whereas PC 5 and lower start to even out. The parallel coordinate plot shows distinct color separation up until PC 5 where it starts looking a bit more messy and harder to distinguish. When looking at pairwise scatter plots for PCs 1-5 there is clear separation of ancestry until PCs 4 and 5 where the groupings start to become more like one group and start giving and helpful ancestry variance information.
+
+```{r part2_report}
+
+# Your code goes here
+
+```
+
+## Part 3 - Null Model
+
+PC-Relate was already run and the results are stored in `p7_grm.RData`. This file contains a genetic relatedness matrix (called `GRM`) and the results from pc-relate `mypcrelate`.
+
+Create a kinship plot to examine relatedness among the sample.
+
+```{r part3_relatedness}
+
+# Load in pc-relate results
+load(paste0(my_folder, "p7_grm.RData"), verbose = TRUE)
+
+# Your code goes here
+kinship <- mypcrelate$kinBtwn
+
+ggplot(kinship, aes(k0, kin))+
+  geom_hline(yintercept = 2^(-seq(3,9,2)/2), linetype = "dashed", color = "grey")+
+  geom_point(alpha = 0.5)+
+  ylab("kinship estimates")+
+  theme_bw()
+```
+
+Decide on a null model to use for a GWAS of height for this sample. You will be guided to think about specific aspects for these filters in the reporting section below.
+
+Run the null model in the chunk below. You will need to supply the code for running the null model.
+
+```{r part3_null_model}
+
+# Your code goes here
+GRM[1:5,1:5]
+
+#null model
+linear_mixed <- lmekin(height ~ sex + PC1 + PC2 + PC3 + PC4 + (1|sample.id), data = pc.df, varlist = as.matrix(GRM), method = "ML")
+
+print(linear_mixed)
+```
+
+## Part 3 - Report
+
+Do you think you should account for relatedness with a genetic relatedness matrix?
+
+When looking at the first 5 GRM there does not seem to be a large amount of relatedness among the samples. Same goes for the kinship plot, although there were a few that were between 0.2 and 0.3 that seemed a bit high compared to the rest of the sample as a whole. There does not seem to be any relatedness in the sample that indicates that it would be a big issue, but it should probably be accounted for in the model to help with any confounding.
+
+What type of model should be used for a GWAS of height (linear or logistic)?
+
+The GWAS of height should use the linear mixed model to account for relatedness in the sample.
+
+Does the height phenotype appear to follow a normal distribution closely enough, or do you think we should use an inverse normal transformed phenotype here? Explain.
+
+The height phenotype of the data appears to follow a normal distribution close enough that there is no need for an inverse normal transformation. When the height phenotype is plotted using a histogram it follows a curve that appears normal and the qq plot shows only a little deviation from the normal theoretical distribution which indicates that it is close to a theoretical distribution.
+
+What covariates are included in the null model? (Hint: think back to your findings in part 0 and part 2.)
+
+I think the covariates that should be included in this model are sex, relatedness, and the first 4 PCs for ancestry.
+
+```{r part3_report}
+
+# Your code goes here
+hist(sample_info$height)
+qqnorm(sample_info$height)
+qqline(sample_info$height)
+```
+
+## Part 4 - Association Test
+
+Now, you will finally run the genotype association tests for the GWAS. The imputed genotypes are available as a Seq GDS file, `p7_imputed_data.gds`. First, create a SeqVarData object by merging the gds file with the annotated data frame that includes the PCAs from Part 2. Then, use `seqSetFilter()` to keep only the good SNPs you created in Part 1 (`snps.keep`). Using this and the null model you created in Part 3, run the single variant association tests genome-wide using an additive genetic model using the imputed dosages.
+
+```{r part4_assoc}
+
+# read in GDS file
+#already read in Part 1
+#gdsfile <- paste0(my_folder, "p7_imputed_data.gds")
+#gds <- seqOpen(gdsfile)
+#gds
+
+# Your code goes here
+#get the 4 PCs to use and get the meta data for an annotated data frame
+samp <- pc.df %>% select(sample.id, sex, pop, height, PC1, PC2, PC3, PC4)
+
+metadata <- data.frame(labelDescriptions = c("sample.id", "sex", "pop", "height", "PC1", "PC2", "PC3", "PC4"))
+
+annot <- AnnotatedDataFrame(samp, metadata)
+
+pData(annot) %>% head()
+
+varMetadata(annot)
+
+#merge them
+seqData <- SeqVarData(p7_imputed_data, sampleData = annot)
+
+#Then, use seqSetFilter() to keep only the good SNPs you created in Part 1 (snps.keep).
+
+seqSetFilter(p7_imputed_data, variant.id = snps.keep) 
+
+#making sure its the filtered gds
+seqData <- SeqVarData(p7_imputed_data, sampleData = annot)
+
+#Using this and the null model you created in Part 3, run the single variant association tests genome-wide using an additive genetic model using the imputed dosages.
+
+#assoc will only allow for objects with the fitNUllModel to occur - so rewrote the null model from part 3 in the fitNullModel
+null_model <- fitNullModel(annot, outcome = "height", covars = c("sex", "PC1", "PC2", "PC3", "PC4"), cov.mat = GRM, family = "gaussian", sample.id = NULL, two.stage = FALSE)
+
+
+seqIterator <- SeqVarBlockIterator(seqData, variantBlock = 60243, verbose = FALSE)
+
+assoc_linear <- assocTestSingle(seqIterator, null.model = null_model, geno.coding = "additive", male.diploid = TRUE, imputed = TRUE)
+
+seqClose(seqIterator)
+```
+
+## Part 4 - Report
+
+Make Q-Q plot for these GWAS results (not the phenotype) and calculate the genomic inflation factor, $\lambda_GC$. Does there appear to be any inflation in these results?
+
+The lambda appears to be 0.5 which is under 1.1 which is what it should be. The closer to 1 it is the better it is, but the value is still under 1 so it does not give cause for concern about inflation in the results. The QQ-plot also shows some deviation from the identity line, but the points still roughly follow the distribution and don't stray too far from the line, which also indicates that there isn't any inflation in the results.
+
+Make a Manhattan plot for these results. How many genome-wide significant regions (p \< 5e-8) do you observe?
+
+I observe 2 genome-wide significant regions in the results, 1 on chr 3 and 1 on chr 17.
+
+Which variant is the most significantly associated with height? What is the effect size estimate from the model for this variant?
+
+The variant that is most significantly associated with height is SNP 3:16609598. The effect size estimate for the model for this variant is or beta is -0.7261244. The amount of variation explained by it is 0.1531848.
+
+```{r part4_report}
+
+# Your code goes here
+
+assoc_linear <- assoc_linear %>% mutate(chr = as.numeric(chr), snp = paste(chr, ":", pos))
+
+#manhatten plot
+manhattan(assoc_linear, chr = "chr", bp = "pos", snp = "snp", p = "Score.pval", genomewideline = -log10(5e-08), annotatePval = -log10(5e-08))
+
+#snp gotten from annotated manhattan plot
+assoc_linear %>% filter(snp == "3 : 16609598")
+
+#qq plot
+qq(assoc_linear$Score.pval)
+
+#calculating lambda
+#used the values from the slides
+lambda <- unname(quantile(assoc_linear$Score.Stat^2, probs = 0.5, na.rm = TRUE), qchisq(0.5, df = 1))
+lambda
+```
